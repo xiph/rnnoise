@@ -403,9 +403,12 @@ static inline __m256 tanh8_approx(__m256 X)
    const __m256 D0 = _mm256_set1_ps(952.72399902f);
    const __m256 D1 = _mm256_set1_ps(413.36801147f);
    const __m256 D2 = _mm256_set1_ps(11.88600922f);
+   const __m256 max_in = _mm256_set1_ps(16.f);
+   const __m256 min_in = _mm256_set1_ps(-16.f);
    const __m256 max_out = _mm256_set1_ps(1.f);
    const __m256 min_out = _mm256_set1_ps(-1.f);
    __m256 X2, num, den;
+   X = _mm256_min_ps(_mm256_max_ps(X, min_in), max_in);
    X2 = _mm256_mul_ps(X, X);
    num = _mm256_fmadd_ps(_mm256_fmadd_ps(N2, X2, N1), X2, N0);
    den = _mm256_fmadd_ps(_mm256_fmadd_ps(D2, X2, D1), X2, D0);
@@ -432,9 +435,12 @@ static inline __m256 sigmoid8_approx(__m256 X)
    const __m256 D1 = _mm256_set1_ps(103.34200287f);
    const __m256 D2 = _mm256_set1_ps(0.74287558f);
    const __m256 half = _mm256_set1_ps(0.5);
+   const __m256 max_in = _mm256_set1_ps(16.f);
+   const __m256 min_in = _mm256_set1_ps(-16.f);
    const __m256 max_out = _mm256_set1_ps(1.f);
    const __m256 min_out = _mm256_set1_ps(0.f);
    __m256 X2, num, den;
+   X = _mm256_min_ps(_mm256_max_ps(X, min_in), max_in);
    X2 = _mm256_mul_ps(X, X);
    num = _mm256_fmadd_ps(_mm256_fmadd_ps(N2, X2, N1), X2, N0);
    den = _mm256_fmadd_ps(_mm256_fmadd_ps(D2, X2, D1), X2, D0);
