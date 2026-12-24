@@ -40,6 +40,13 @@
 #include "denoise.h"
 #include "celt_lpc.h"
 #include "math.h"
+#if !defined(FIXED_POINT)
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#elif (defined(__ARM_NEON__) || defined(__ARM_NEON)) && !defined(DISABLE_NEON)
+#include <arm_neon.h>
+#endif
+#endif
 
 static void find_best_pitch(opus_val32 *xcorr, opus_val16 *y, int len,
                             int max_pitch, int *best_pitch
@@ -120,6 +127,47 @@ static void celt_fir5(const opus_val16 *x,
    mem2=mem[2];
    mem3=mem[3];
    mem4=mem[4];
+#ifndef FIXED_POINT
+   if (N >= 5)
+   {
+      opus_val16 blk[64 + 5];
+      int pos = 0;
+      blk[0] = mem4;
+      blk[1] = mem3;
+      blk[2] = mem2;
+      blk[3] = mem1;
+      blk[4] = mem0;
+      while (pos < N)
+      {
+         int chunk = N - pos;
+         int k;
+         if (chunk > 64) chunk = 64;
+         RNN_COPY(&blk[5], &x[pos], chunk);
+         for (k = 0; k < chunk; k++)
+         {
+            opus_val32 sum = blk[k + 5];
+            sum = MAC16_16(sum, num0, blk[k + 4]);
+            sum = MAC16_16(sum, num1, blk[k + 3]);
+            sum = MAC16_16(sum, num2, blk[k + 2]);
+            sum = MAC16_16(sum, num3, blk[k + 1]);
+            sum = MAC16_16(sum, num4, blk[k]);
+            y[pos + k] = sum;
+         }
+         blk[0] = blk[chunk];
+         blk[1] = blk[chunk + 1];
+         blk[2] = blk[chunk + 2];
+         blk[3] = blk[chunk + 3];
+         blk[4] = blk[chunk + 4];
+         pos += chunk;
+      }
+      mem[0] = blk[4];
+      mem[1] = blk[3];
+      mem[2] = blk[2];
+      mem[3] = blk[1];
+      mem[4] = blk[0];
+      return;
+   }
+#endif
    for (i=0;i<N;i++)
    {
       opus_val32 sum = SHL32(EXTEND32(x[i]), SIG_SHIFT);
@@ -247,7 +295,129 @@ void rnn_pitch_xcorr(const opus_val16 *_x, const opus_val16 *_y,
 #endif
    celt_assert(max_pitch>0);
    celt_assert((((unsigned char *)_x-(unsigned char *)NULL)&3)==0);
-   for (i=0;i<max_pitch-3;i+=4)
+   i = 0;
+#ifndef FIXED_POINT
+#if defined(__SSE2__)
+   for (;i<max_pitch-15;i+=16)
+   {
+      __m128 acc0 = _mm_setzero_ps();
+      __m128 acc1 = _mm_setzero_ps();
+      __m128 acc2 = _mm_setzero_ps();
+      __m128 acc3 = _mm_setzero_ps();
+      const float *yp = _y + i;
+      int j;
+      for (j=0;j<len;j++)
+      {
+         __m128 vx = _mm_set1_ps(_x[j]);
+         const float *yj = yp + j;
+         acc0 = _mm_add_ps(acc0, _mm_mul_ps(vx, _mm_loadu_ps(yj)));
+         acc1 = _mm_add_ps(acc1, _mm_mul_ps(vx, _mm_loadu_ps(yj + 4)));
+         acc2 = _mm_add_ps(acc2, _mm_mul_ps(vx, _mm_loadu_ps(yj + 8)));
+         acc3 = _mm_add_ps(acc3, _mm_mul_ps(vx, _mm_loadu_ps(yj + 12)));
+      }
+      _mm_storeu_ps(&xcorr[i], acc0);
+      _mm_storeu_ps(&xcorr[i + 4], acc1);
+      _mm_storeu_ps(&xcorr[i + 8], acc2);
+      _mm_storeu_ps(&xcorr[i + 12], acc3);
+   }
+   for (;i<max_pitch-7;i+=8)
+   {
+      __m128 acc0 = _mm_setzero_ps();
+      __m128 acc1 = _mm_setzero_ps();
+      const float *yp = _y + i;
+      int j;
+      for (j=0;j<len;j++)
+      {
+         __m128 vx = _mm_set1_ps(_x[j]);
+         const float *yj = yp + j;
+         acc0 = _mm_add_ps(acc0, _mm_mul_ps(vx, _mm_loadu_ps(yj)));
+         acc1 = _mm_add_ps(acc1, _mm_mul_ps(vx, _mm_loadu_ps(yj + 4)));
+      }
+      _mm_storeu_ps(&xcorr[i], acc0);
+      _mm_storeu_ps(&xcorr[i + 4], acc1);
+   }
+   for (;i<max_pitch-3;i+=4)
+   {
+      __m128 acc0 = _mm_setzero_ps();
+      const float *yp = _y + i;
+      int j;
+      for (j=0;j<len;j++)
+      {
+         __m128 vx = _mm_set1_ps(_x[j]);
+         acc0 = _mm_add_ps(acc0, _mm_mul_ps(vx, _mm_loadu_ps(yp + j)));
+      }
+      _mm_storeu_ps(&xcorr[i], acc0);
+   }
+#elif (defined(__ARM_NEON__) || defined(__ARM_NEON)) && !defined(DISABLE_NEON)
+   for (;i<max_pitch-15;i+=16)
+   {
+      float32x4_t acc0 = vdupq_n_f32(0.0f);
+      float32x4_t acc1 = vdupq_n_f32(0.0f);
+      float32x4_t acc2 = vdupq_n_f32(0.0f);
+      float32x4_t acc3 = vdupq_n_f32(0.0f);
+      const float *yp = _y + i;
+      int j;
+      for (j=0;j<len;j++)
+      {
+         float32x4_t vx = vdupq_n_f32(_x[j]);
+         const float *yj = yp + j;
+         acc0 = vaddq_f32(acc0, vmulq_f32(vx, vld1q_f32(yj)));
+         acc1 = vaddq_f32(acc1, vmulq_f32(vx, vld1q_f32(yj + 4)));
+         acc2 = vaddq_f32(acc2, vmulq_f32(vx, vld1q_f32(yj + 8)));
+         acc3 = vaddq_f32(acc3, vmulq_f32(vx, vld1q_f32(yj + 12)));
+      }
+      vst1q_f32(&xcorr[i], acc0);
+      vst1q_f32(&xcorr[i + 4], acc1);
+      vst1q_f32(&xcorr[i + 8], acc2);
+      vst1q_f32(&xcorr[i + 12], acc3);
+   }
+   for (;i<max_pitch-7;i+=8)
+   {
+      float32x4_t acc0 = vdupq_n_f32(0.0f);
+      float32x4_t acc1 = vdupq_n_f32(0.0f);
+      const float *yp = _y + i;
+      int j;
+      for (j=0;j<len;j++)
+      {
+         float32x4_t vx = vdupq_n_f32(_x[j]);
+         const float *yj = yp + j;
+         acc0 = vaddq_f32(acc0, vmulq_f32(vx, vld1q_f32(yj)));
+         acc1 = vaddq_f32(acc1, vmulq_f32(vx, vld1q_f32(yj + 4)));
+      }
+      vst1q_f32(&xcorr[i], acc0);
+      vst1q_f32(&xcorr[i + 4], acc1);
+   }
+   for (;i<max_pitch-3;i+=4)
+   {
+      float32x4_t acc0 = vdupq_n_f32(0.0f);
+      const float *yp = _y + i;
+      int j;
+      for (j=0;j<len;j++)
+      {
+         float32x4_t vx = vdupq_n_f32(_x[j]);
+         acc0 = vaddq_f32(acc0, vmulq_f32(vx, vld1q_f32(yp + j)));
+      }
+      vst1q_f32(&xcorr[i], acc0);
+   }
+#else
+   for (;i<max_pitch-7;i+=8)
+   {
+      opus_val32 s[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+      const opus_val16 *yp = _y + i;
+      int j, k;
+      for (j=0;j<len;j++)
+      {
+         opus_val16 xj = _x[j];
+         const opus_val16 *yj = yp + j;
+         for (k=0;k<8;k++)
+            s[k] = MAC16_16(s[k], xj, yj[k]);
+      }
+      for (k=0;k<8;k++)
+         xcorr[i+k] = s[k];
+   }
+#endif
+#endif
+   for (;i<max_pitch-3;i+=4)
    {
       opus_val32 sum[4]={0,0,0,0};
       xcorr_kernel(_x, _y+i, sum, len);
