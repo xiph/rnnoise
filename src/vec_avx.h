@@ -326,7 +326,7 @@ static inline __m256 exp8_approx(__m256 X)
 static inline void vector_ps_to_epi8(unsigned char *x, const float *_x, int len) {
     int i;
    __m256 const127 = _mm256_set1_ps(127.f);
-    for (i=0;i<len;i+=8) {
+    for (i=0;i<len-7;i+=8) {
        __m256 xf;
        __m256i xi;
        xf = _mm256_loadu_ps(&_x[i]);
@@ -335,8 +335,13 @@ static inline void vector_ps_to_epi8(unsigned char *x, const float *_x, int len)
        xi = _mm256_packus_epi32(xi,  _mm256_setzero_si256());
        xi = _mm256_permute4x64_epi64(xi, 0xD8);
        xi = _mm256_packus_epi16(xi, _mm256_setzero_si256());
-       xi = _mm256_permutevar8x32_epi32(xi, _mm256_setr_epi32(0,1, 0,0, 0,0, 0,0));
-       _mm256_storeu_si256 ((__m256i *)(void*)&x[i], xi);
+       _mm_storel_epi64((__m128i *)(void*)&x[i], _mm256_castsi256_si128(xi));
+   }
+   for (;i<len;i++) {
+       int xi = 127+(int)floor(.5+127*_x[i]);
+       if (xi < 0) xi = 0;
+       else if (xi > 255) xi = 255;
+       x[i] = (unsigned char)xi;
    }
 }
 
