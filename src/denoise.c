@@ -64,6 +64,62 @@ const int eband20ms[NB_BANDS+2] = {
 /*0 100 200 300 400 500 600 750 900 1.1 1.2 1.4 1.6 1.8 2.1 2.4 2.7 3.0 3.4 3.9 4.4 4.9  5.5  6.2  7.0  7.9  8.8  9.9 11.2 12.6 14.1 15.9 17.8 20.0*/
   0, 2,  4,  6,  8,  10, 12, 15, 18, 21, 24, 28, 32, 36, 41, 47, 53, 60, 68, 77, 87, 98, 110, 124, 140, 157, 176, 198, 223, 251, 282, 317, 356, 400};
 
+/* Precomputed exact binary32 triangular-band interpolation fractions:
+   eband_frac[eband20ms[i] + j] == (float)j / (eband20ms[i+1] - eband20ms[i])
+   for i in [0, NB_BANDS] and j in [0, band_size - 1]. */
+static const float eband_frac[400] = {
+  0.f, 0.5f, 0.f, 0.5f, 0.f, 0.5f, 0.f, 0.5f,
+  0.f, 0.5f, 0.f, 0.5f, 0.f, 0.333333343f, 0.666666687f, 0.f,
+  0.333333343f, 0.666666687f, 0.f, 0.333333343f, 0.666666687f, 0.f, 0.333333343f, 0.666666687f,
+  0.f, 0.25f, 0.5f, 0.75f, 0.f, 0.25f, 0.5f, 0.75f,
+  0.f, 0.25f, 0.5f, 0.75f, 0.f, 0.200000003f, 0.400000006f, 0.600000024f,
+  0.800000012f, 0.f, 0.166666672f, 0.333333343f, 0.5f, 0.666666687f, 0.833333313f, 0.f,
+  0.166666672f, 0.333333343f, 0.5f, 0.666666687f, 0.833333313f, 0.f, 0.142857149f, 0.285714298f,
+  0.428571433f, 0.571428597f, 0.714285731f, 0.857142866f, 0.f, 0.125f, 0.25f, 0.375f,
+  0.5f, 0.625f, 0.75f, 0.875f, 0.f, 0.111111112f, 0.222222224f, 0.333333343f,
+  0.444444448f, 0.555555582f, 0.666666687f, 0.777777791f, 0.888888896f, 0.f, 0.100000001f, 0.200000003f,
+  0.300000012f, 0.400000006f, 0.5f, 0.600000024f, 0.699999988f, 0.800000012f, 0.899999976f, 0.f,
+  0.0909090936f, 0.181818187f, 0.272727281f, 0.363636374f, 0.454545468f, 0.545454562f, 0.636363626f, 0.727272749f,
+  0.818181813f, 0.909090936f, 0.f, 0.0833333358f, 0.166666672f, 0.25f, 0.333333343f, 0.416666657f,
+  0.5f, 0.583333313f, 0.666666687f, 0.75f, 0.833333313f, 0.916666687f, 0.f, 0.0714285746f,
+  0.142857149f, 0.214285716f, 0.285714298f, 0.357142866f, 0.428571433f, 0.5f, 0.571428597f, 0.642857134f,
+  0.714285731f, 0.785714269f, 0.857142866f, 0.928571403f, 0.f, 0.0625f, 0.125f, 0.1875f,
+  0.25f, 0.3125f, 0.375f, 0.4375f, 0.5f, 0.5625f, 0.625f, 0.6875f,
+  0.75f, 0.8125f, 0.875f, 0.9375f, 0.f, 0.0588235296f, 0.117647059f, 0.176470593f,
+  0.235294119f, 0.294117659f, 0.352941185f, 0.411764711f, 0.470588237f, 0.529411793f, 0.588235319f, 0.647058845f,
+  0.70588237f, 0.764705896f, 0.823529422f, 0.882352948f, 0.941176474f, 0.f, 0.0526315793f, 0.105263159f,
+  0.157894731f, 0.210526317f, 0.263157904f, 0.315789461f, 0.368421048f, 0.421052635f, 0.473684222f, 0.526315808f,
+  0.578947365f, 0.631578922f, 0.684210539f, 0.736842096f, 0.789473712f, 0.842105269f, 0.894736826f, 0.947368443f,
+  0.f, 0.0454545468f, 0.0909090936f, 0.13636364f, 0.181818187f, 0.227272734f, 0.272727281f, 0.318181813f,
+  0.363636374f, 0.409090906f, 0.454545468f, 0.5f, 0.545454562f, 0.590909064f, 0.636363626f, 0.681818187f,
+  0.727272749f, 0.772727251f, 0.818181813f, 0.863636374f, 0.909090936f, 0.954545438f, 0.f, 0.0399999991f,
+  0.0799999982f, 0.119999997f, 0.159999996f, 0.200000003f, 0.239999995f, 0.280000001f, 0.319999993f, 0.360000014f,
+  0.400000006f, 0.439999998f, 0.479999989f, 0.519999981f, 0.560000002f, 0.600000024f, 0.639999986f, 0.680000007f,
+  0.720000029f, 0.75999999f, 0.800000012f, 0.839999974f, 0.879999995f, 0.920000017f, 0.959999979f, 0.f,
+  0.0357142873f, 0.0714285746f, 0.107142858f, 0.142857149f, 0.178571433f, 0.214285716f, 0.25f, 0.285714298f,
+  0.321428567f, 0.357142866f, 0.392857134f, 0.428571433f, 0.464285702f, 0.5f, 0.535714269f, 0.571428597f,
+  0.607142866f, 0.642857134f, 0.678571403f, 0.714285731f, 0.75f, 0.785714269f, 0.821428597f, 0.857142866f,
+  0.892857134f, 0.928571403f, 0.964285731f, 0.f, 0.0322580636f, 0.0645161271f, 0.0967741907f, 0.129032254f,
+  0.161290318f, 0.193548381f, 0.225806445f, 0.258064508f, 0.290322572f, 0.322580636f, 0.354838699f, 0.387096763f,
+  0.419354826f, 0.45161289f, 0.483870953f, 0.516129017f, 0.54838711f, 0.580645144f, 0.612903237f, 0.645161271f,
+  0.677419364f, 0.709677398f, 0.741935492f, 0.774193525f, 0.806451619f, 0.838709652f, 0.870967746f, 0.90322578f,
+  0.935483873f, 0.967741907f, 0.f, 0.0285714287f, 0.0571428575f, 0.0857142881f, 0.114285715f, 0.142857149f,
+  0.171428576f, 0.200000003f, 0.22857143f, 0.257142872f, 0.285714298f, 0.314285725f, 0.342857152f, 0.371428579f,
+  0.400000006f, 0.428571433f, 0.45714286f, 0.485714287f, 0.514285743f, 0.54285717f, 0.571428597f, 0.600000024f,
+  0.628571451f, 0.657142878f, 0.685714304f, 0.714285731f, 0.742857158f, 0.771428585f, 0.800000012f, 0.828571439f,
+  0.857142866f, 0.885714293f, 0.914285719f, 0.942857146f, 0.971428573f, 0.f, 0.025641026f, 0.051282052f,
+  0.0769230798f, 0.102564104f, 0.128205135f, 0.15384616f, 0.179487184f, 0.205128208f, 0.230769232f, 0.256410271f,
+  0.282051295f, 0.307692319f, 0.333333343f, 0.358974367f, 0.384615391f, 0.410256416f, 0.43589744f, 0.461538464f,
+  0.487179488f, 0.512820542f, 0.538461566f, 0.56410259f, 0.589743614f, 0.615384638f, 0.641025662f, 0.666666687f,
+  0.692307711f, 0.717948735f, 0.743589759f, 0.769230783f, 0.794871807f, 0.820512831f, 0.846153855f, 0.871794879f,
+  0.897435904f, 0.923076928f, 0.948717952f, 0.974358976f, 0.f, 0.0227272734f, 0.0454545468f, 0.0681818202f,
+  0.0909090936f, 0.113636367f, 0.13636364f, 0.159090906f, 0.181818187f, 0.204545453f, 0.227272734f, 0.25f,
+  0.272727281f, 0.295454532f, 0.318181813f, 0.340909094f, 0.363636374f, 0.386363626f, 0.409090906f, 0.431818187f,
+  0.454545468f, 0.477272719f, 0.5f, 0.522727251f, 0.545454562f, 0.568181813f, 0.590909064f, 0.613636374f,
+  0.636363626f, 0.659090936f, 0.681818187f, 0.704545438f, 0.727272749f, 0.75f, 0.772727251f, 0.795454562f,
+  0.818181813f, 0.840909064f, 0.863636374f, 0.886363626f, 0.909090936f, 0.931818187f, 0.954545438f, 0.977272749f
+};
+
 
 struct DenoiseState {
   RNNoise model;
@@ -92,17 +148,20 @@ static void compute_band_energy(float *bandE, const kiss_fft_cpx *X) {
   float sum[NB_BANDS+2] = {0};
   for (i=0;i<NB_BANDS+1;i++)
   {
-    int j;
-    int band_size;
-    band_size = eband20ms[i+1]-eband20ms[i];
-    for (j=0;j<band_size;j++) {
-      float tmp;
-      float frac = (float)j/band_size;
-      tmp = SQUARE(X[eband20ms[i] + j].r);
-      tmp += SQUARE(X[eband20ms[i] + j].i);
-      sum[i] += (1-frac)*tmp;
-      sum[i+1] += frac*tmp;
+    int k;
+    int start = eband20ms[i];
+    int end = eband20ms[i+1];
+    float s0 = sum[i];
+    float s1 = 0;
+    for (k=start;k<end;k++) {
+      float frac = eband_frac[k];
+      float tmp = SQUARE(X[k].r);
+      tmp += SQUARE(X[k].i);
+      s0 += (1.f-frac)*tmp;
+      s1 += frac*tmp;
     }
+    sum[i] = s0;
+    sum[i+1] = s1;
   }
   sum[1] = (sum[0]+sum[1])*2/3;
   sum[NB_BANDS] = (sum[NB_BANDS]+sum[NB_BANDS+1])*2/3;
@@ -117,17 +176,20 @@ static void compute_band_corr(float *bandE, const kiss_fft_cpx *X, const kiss_ff
   float sum[NB_BANDS+2] = {0};
   for (i=0;i<NB_BANDS+1;i++)
   {
-    int j;
-    int band_size;
-    band_size = eband20ms[i+1]-eband20ms[i];
-    for (j=0;j<band_size;j++) {
-      float tmp;
-      float frac = (float)j/band_size;
-      tmp = X[eband20ms[i] + j].r * P[eband20ms[i] + j].r;
-      tmp += X[eband20ms[i] + j].i * P[eband20ms[i] + j].i;
-      sum[i] += (1-frac)*tmp;
-      sum[i+1] += frac*tmp;
+    int k;
+    int start = eband20ms[i];
+    int end = eband20ms[i+1];
+    float s0 = sum[i];
+    float s1 = 0;
+    for (k=start;k<end;k++) {
+      float frac = eband_frac[k];
+      float tmp = X[k].r * P[k].r;
+      tmp += X[k].i * P[k].i;
+      s0 += (1.f-frac)*tmp;
+      s1 += frac*tmp;
     }
+    sum[i] = s0;
+    sum[i+1] = s1;
   }
   sum[1] = (sum[0]+sum[1])*2/3;
   sum[NB_BANDS] = (sum[NB_BANDS]+sum[NB_BANDS+1])*2/3;
@@ -138,19 +200,21 @@ static void compute_band_corr(float *bandE, const kiss_fft_cpx *X, const kiss_ff
 }
 
 static void interp_band_gain(float *g, const float *bandE) {
-  int i,j;
-  memset(g, 0, FREQ_SIZE);
+  int i, k;
+  for (k=0;k<eband20ms[1];k++) g[k] = bandE[0];
   for (i=1;i<NB_BANDS;i++)
   {
-    int band_size;
-    band_size = eband20ms[i+1]-eband20ms[i];
-    for (j=0;j<band_size;j++) {
-      float frac = (float)j/band_size;
-      g[eband20ms[i] + j] = (1-frac)*bandE[i-1] + frac*bandE[i];
+    int start = eband20ms[i];
+    int end = eband20ms[i+1];
+    float e0 = bandE[i-1];
+    float e1 = bandE[i];
+    for (k=start;k<end;k++) {
+      float frac = eband_frac[k];
+      g[k] = (1.f-frac)*e0 + frac*e1;
     }
   }
-  for (j=0;j<eband20ms[1];j++) g[j] = bandE[0];
-  for (j=eband20ms[NB_BANDS];j<eband20ms[NB_BANDS+1];j++) g[j] = bandE[NB_BANDS-1];
+  for (k=eband20ms[NB_BANDS];k<eband20ms[NB_BANDS+1];k++) g[k] = bandE[NB_BANDS-1];
+  RNN_CLEAR(g + eband20ms[NB_BANDS+1], FREQ_SIZE - eband20ms[NB_BANDS+1]);
 }
 
 extern const float rnn_dct_table[];
@@ -158,14 +222,18 @@ extern const kiss_fft_state rnn_kfft;
 extern const float rnn_half_window[];
 
 static void dct(float *out, const float *in) {
-  int i;
-  for (i=0;i<NB_BANDS;i++) {
-    int j;
-    float sum = 0;
-    for (j=0;j<NB_BANDS;j++) {
-      sum += in[j] * rnn_dct_table[j*NB_BANDS + i];
+  int i, j;
+  float acc[NB_BANDS] = {0};
+  const double scale = sqrt(2./22);
+  for (j=0;j<NB_BANDS;j++) {
+    float xj = in[j];
+    const float *row = &rnn_dct_table[j*NB_BANDS];
+    for (i=0;i<NB_BANDS;i++) {
+      acc[i] += xj * row[i];
     }
-    out[i] = sum*sqrt(2./22);
+  }
+  for (i=0;i<NB_BANDS;i++) {
+    out[i] = (float)(acc[i] * scale);
   }
 }
 
@@ -408,14 +476,22 @@ static void frame_synthesis(DenoiseState *st, float *out, const kiss_fft_cpx *y)
 
 void rnn_biquad(float *y, float mem[2], const float *x, const float *b, const float *a, int N) {
   int i;
+  const double b0 = b[0], b1 = b[1];
+  const double a0 = a[0], a1 = a[1];
+  float m0 = mem[0], m1 = mem[1];
   for (i=0;i<N;i++) {
     float xi, yi;
+    double xd, yd;
     xi = x[i];
-    yi = x[i] + mem[0];
-    mem[0] = mem[1] + (b[0]*(double)xi - a[0]*(double)yi);
-    mem[1] = (b[1]*(double)xi - a[1]*(double)yi);
+    yi = xi + m0;
+    xd = (double)xi;
+    yd = (double)yi;
+    m0 = (float)(m1 + (b0*xd - a0*yd));
+    m1 = (float)(b1*xd - a1*yd);
     y[i] = yi;
   }
+  mem[0] = m0;
+  mem[1] = m1;
 }
 
 void rnn_pitch_filter(kiss_fft_cpx *X, const kiss_fft_cpx *P, const float *Ex, const float *Ep,
