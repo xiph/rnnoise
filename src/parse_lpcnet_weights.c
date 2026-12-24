@@ -28,6 +28,7 @@
 #include "config.h"
 #endif
 
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 #include "nnet.h"
@@ -100,17 +101,20 @@ static const void *find_idx_check(const WeightArray *arrays, const char *name, i
   const int *idx;
   const WeightArray *a = find_array_entry(arrays, name);
   *total_blocks = 0;
-  if (a == NULL) return NULL;
+  if (a->name == NULL) return NULL;
+  if (a->size < 0 || (a->size % (int)sizeof(int)) != 0) return NULL;
   idx = a->data;
-  remain = a->size/sizeof(int);
+  remain = a->size/(int)sizeof(int);
   while (remain > 0) {
     int nb_blocks;
     int i;
+    if (nb_out < 8) return NULL;
     nb_blocks = *idx++;
-    if (remain < nb_blocks+1) return NULL;
+    if (nb_blocks < 0 || nb_blocks > remain - 1) return NULL;
+    if (nb_blocks > INT_MAX/(SPARSE_BLOCK_SIZE*(int)sizeof(float)) - *total_blocks) return NULL;
     for (i=0;i<nb_blocks;i++) {
       int pos = *idx++;
-      if (pos+3 >= nb_in || (pos&0x3)) return NULL;
+      if (pos < 0 || pos > nb_in - 4 || (pos&0x3)) return NULL;
     }
     nb_out -= 8;
     remain -= nb_blocks+1;
