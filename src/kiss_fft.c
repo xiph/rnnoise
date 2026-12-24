@@ -563,6 +563,235 @@ void rnn_fft_impl(const kiss_fft_state *st,kiss_fft_cpx *fout)
     }
 }
 
+#if !defined(FIXED_POINT) && !defined(USE_SIMD)
+static void rnn_fft_960_soa(const kiss_fft_state *st, const kiss_fft_cpx *fin, kiss_fft_cpx *fout)
+{
+   float xr[960];
+   float xi[960];
+   float twbuf[48];
+   const opus_int32 *bitrev = st->bitrev;
+   const kiss_twiddle_cpx *tw = st->twiddles;
+   const float scale = st->scale;
+   int i, j;
+
+   /* Bit-reverse and scale input into split real/imag buffers */
+   for (i = 0; i < 960; i++)
+   {
+      int k = bitrev[i];
+      xr[k] = scale * fin[i].r;
+      xi[k] = scale * fin[i].i;
+   }
+
+   /* Stage 1: radix-4, m=1, N=240 (all twiddles = 1) */
+   for (i = 0; i < 960; i += 4)
+   {
+      float f0r = xr[i],     f0i = xi[i];
+      float f1r = xr[i + 1], f1i = xi[i + 1];
+      float f2r = xr[i + 2], f2i = xi[i + 2];
+      float f3r = xr[i + 3], f3i = xi[i + 3];
+      float s0r = f0r - f2r, s0i = f0i - f2i;
+      float a0r = f0r + f2r, a0i = f0i + f2i;
+      float s1ar = f1r + f3r, s1ai = f1i + f3i;
+      float s1sr = f1r - f3r, s1si = f1i - f3i;
+      xr[i]     = a0r + s1ar;
+      xi[i]     = a0i + s1ai;
+      xr[i + 2] = a0r - s1ar;
+      xi[i + 2] = a0i - s1ai;
+      xr[i + 1] = s0r + s1si;
+      xi[i + 1] = s0i - s1sr;
+      xr[i + 3] = s0r - s1si;
+      xi[i + 3] = s0i + s1sr;
+   }
+
+   /* Stage 2: radix-4, m=4, N=60, fstride=60, mm=16 */
+   {
+      float *tw1r = twbuf,      *tw1i = twbuf + 4;
+      float *tw2r = twbuf + 8,  *tw2i = twbuf + 12;
+      float *tw3r = twbuf + 16, *tw3i = twbuf + 20;
+      for (j = 0; j < 4; j++)
+      {
+         tw1r[j] = tw[j * 60].r;  tw1i[j] = tw[j * 60].i;
+         tw2r[j] = tw[j * 120].r; tw2i[j] = tw[j * 120].i;
+         tw3r[j] = tw[j * 180].r; tw3i[j] = tw[j * 180].i;
+      }
+      for (i = 0; i < 960; i += 16)
+      {
+         float *r0 = xr + i,      *i0 = xi + i;
+         float *r1 = xr + i + 4,  *i1 = xi + i + 4;
+         float *r2 = xr + i + 8,  *i2 = xi + i + 8;
+         float *r3 = xr + i + 12, *i3 = xi + i + 12;
+         for (j = 0; j < 4; j++)
+         {
+            float s0r = r1[j] * tw1r[j] - i1[j] * tw1i[j];
+            float s0i = r1[j] * tw1i[j] + i1[j] * tw1r[j];
+            float s1r = r2[j] * tw2r[j] - i2[j] * tw2i[j];
+            float s1i = r2[j] * tw2i[j] + i2[j] * tw2r[j];
+            float s2r = r3[j] * tw3r[j] - i3[j] * tw3i[j];
+            float s2i = r3[j] * tw3i[j] + i3[j] * tw3r[j];
+            float s5r = r0[j] - s1r, s5i = i0[j] - s1i;
+            float f0r = r0[j] + s1r, f0i = i0[j] + s1i;
+            float s3r = s0r + s2r,   s3i = s0i + s2i;
+            float s4r = s0r - s2r,   s4i = s0i - s2i;
+            r0[j] = f0r + s3r; i0[j] = f0i + s3i;
+            r2[j] = f0r - s3r; i2[j] = f0i - s3i;
+            r1[j] = s5r + s4i; i1[j] = s5i - s4r;
+            r3[j] = s5r - s4i; i3[j] = s5i + s4r;
+         }
+      }
+   }
+
+   /* Stage 3: radix-4, m=16, N=15, fstride=15, mm=64 (tiled by 8 to reuse twbuf) */
+   {
+      float *tw1r = twbuf,      *tw1i = twbuf + 8;
+      float *tw2r = twbuf + 16, *tw2i = twbuf + 24;
+      float *tw3r = twbuf + 32, *tw3i = twbuf + 40;
+      int tile;
+      for (tile = 0; tile < 16; tile += 8)
+      {
+         for (j = 0; j < 8; j++)
+         {
+            int idx = tile + j;
+            tw1r[j] = tw[idx * 15].r; tw1i[j] = tw[idx * 15].i;
+            tw2r[j] = tw[idx * 30].r; tw2i[j] = tw[idx * 30].i;
+            tw3r[j] = tw[idx * 45].r; tw3i[j] = tw[idx * 45].i;
+         }
+         for (i = 0; i < 960; i += 64)
+         {
+            float *r0 = xr + i + tile,      *i0 = xi + i + tile;
+            float *r1 = xr + i + 16 + tile, *i1 = xi + i + 16 + tile;
+            float *r2 = xr + i + 32 + tile, *i2 = xi + i + 32 + tile;
+            float *r3 = xr + i + 48 + tile, *i3 = xi + i + 48 + tile;
+            for (j = 0; j < 8; j++)
+            {
+               float s0r = r1[j] * tw1r[j] - i1[j] * tw1i[j];
+               float s0i = r1[j] * tw1i[j] + i1[j] * tw1r[j];
+               float s1r = r2[j] * tw2r[j] - i2[j] * tw2i[j];
+               float s1i = r2[j] * tw2i[j] + i2[j] * tw2r[j];
+               float s2r = r3[j] * tw3r[j] - i3[j] * tw3i[j];
+               float s2i = r3[j] * tw3i[j] + i3[j] * tw3r[j];
+               float s5r = r0[j] - s1r, s5i = i0[j] - s1i;
+               float f0r = r0[j] + s1r, f0i = i0[j] + s1i;
+               float s3r = s0r + s2r,   s3i = s0i + s2i;
+               float s4r = s0r - s2r,   s4i = s0i - s2i;
+               r0[j] = f0r + s3r; i0[j] = f0i + s3i;
+               r2[j] = f0r - s3r; i2[j] = f0i - s3i;
+               r1[j] = s5r + s4i; i1[j] = s5i - s4r;
+               r3[j] = s5r - s4i; i3[j] = s5i + s4r;
+            }
+         }
+      }
+   }
+
+   /* Stage 4: radix-3, m=64, N=5, fstride=5, mm=192 (tiled by 8 to reuse twbuf) */
+   {
+      const float epi3i = tw[5 * 64].i;
+      float *tw1r = twbuf,      *tw1i = twbuf + 8;
+      float *tw2r = twbuf + 16, *tw2i = twbuf + 24;
+      int tile;
+      for (tile = 0; tile < 64; tile += 8)
+      {
+         for (j = 0; j < 8; j++)
+         {
+            int idx = tile + j;
+            tw1r[j] = tw[idx * 5].r;  tw1i[j] = tw[idx * 5].i;
+            tw2r[j] = tw[idx * 10].r; tw2i[j] = tw[idx * 10].i;
+         }
+         for (i = 0; i < 960; i += 192)
+         {
+            float *r0 = xr + i + tile,       *i0 = xi + i + tile;
+            float *r1 = xr + i + 64 + tile,  *i1 = xi + i + 64 + tile;
+            float *r2 = xr + i + 128 + tile, *i2 = xi + i + 128 + tile;
+            for (j = 0; j < 8; j++)
+            {
+               float s1r = r1[j] * tw1r[j] - i1[j] * tw1i[j];
+               float s1i = r1[j] * tw1i[j] + i1[j] * tw1r[j];
+               float s2r = r2[j] * tw2r[j] - i2[j] * tw2i[j];
+               float s2i = r2[j] * tw2i[j] + i2[j] * tw2r[j];
+               float s3r = s1r + s2r, s3i = s1i + s2i;
+               float s0r = (s1r - s2r) * epi3i;
+               float s0i = (s1i - s2i) * epi3i;
+               float mr = r0[j] - s3r * 0.5f;
+               float mi = i0[j] - s3i * 0.5f;
+               r0[j] = r0[j] + s3r;
+               i0[j] = i0[j] + s3i;
+               r2[j] = mr + s0i;
+               i2[j] = mi - s0r;
+               r1[j] = mr - s0i;
+               i1[j] = mi + s0r;
+            }
+         }
+      }
+   }
+
+   /* Stage 5: radix-5, m=192, N=1, fstride=1 (tiled by 4 to reuse twbuf) */
+   {
+      const float yar = tw[192].r, yai = tw[192].i;
+      const float ybr = tw[384].r, ybi = tw[384].i;
+      float *tw1r = twbuf,      *tw1i = twbuf + 4;
+      float *tw2r = twbuf + 8,  *tw2i = twbuf + 12;
+      float *tw3r = twbuf + 16, *tw3i = twbuf + 20;
+      float *tw4r = twbuf + 24, *tw4i = twbuf + 28;
+      int tile;
+      for (tile = 0; tile < 192; tile += 4)
+      {
+         float *r0 = xr + tile,       *i0 = xi + tile;
+         float *r1 = xr + 192 + tile, *i1 = xi + 192 + tile;
+         float *r2 = xr + 384 + tile, *i2 = xi + 384 + tile;
+         float *r3 = xr + 576 + tile, *i3 = xi + 576 + tile;
+         float *r4 = xr + 768 + tile, *i4 = xi + 768 + tile;
+         for (j = 0; j < 4; j++)
+         {
+            int u = tile + j;
+            tw1r[j] = tw[u].r;     tw1i[j] = tw[u].i;
+            tw2r[j] = tw[2 * u].r; tw2i[j] = tw[2 * u].i;
+            tw3r[j] = tw[3 * u].r; tw3i[j] = tw[3 * u].i;
+            tw4r[j] = tw[4 * u].r; tw4i[j] = tw[4 * u].i;
+         }
+         for (j = 0; j < 4; j++)
+         {
+            float s0r = r0[j], s0i = i0[j];
+            float s1r = r1[j] * tw1r[j] - i1[j] * tw1i[j];
+            float s1i = r1[j] * tw1i[j] + i1[j] * tw1r[j];
+            float s2r = r2[j] * tw2r[j] - i2[j] * tw2i[j];
+            float s2i = r2[j] * tw2i[j] + i2[j] * tw2r[j];
+            float s3r = r3[j] * tw3r[j] - i3[j] * tw3i[j];
+            float s3i = r3[j] * tw3i[j] + i3[j] * tw3r[j];
+            float s4r = r4[j] * tw4r[j] - i4[j] * tw4i[j];
+            float s4i = r4[j] * tw4i[j] + i4[j] * tw4r[j];
+            float s7r = s1r + s4r, s7i = s1i + s4i;
+            float s10r = s1r - s4r, s10i = s1i - s4i;
+            float s8r = s2r + s3r, s8i = s2i + s3i;
+            float s9r = s2r - s3r, s9i = s2i - s3i;
+            float s5r = s0r + (s7r * yar + s8r * ybr);
+            float s5i = s0i + (s7i * yar + s8i * ybr);
+            float s6r = s10i * yai + s9i * ybi;
+            float s6i = -(s10r * yai + s9r * ybi);
+            float s11r = s0r + (s7r * ybr + s8r * yar);
+            float s11i = s0i + (s7i * ybr + s8i * yar);
+            float s12r = s9i * yai - s10i * ybi;
+            float s12i = s10r * ybi - s9r * yai;
+            r0[j] = s0r + (s7r + s8r);
+            i0[j] = s0i + (s7i + s8i);
+            r1[j] = s5r - s6r;
+            i1[j] = s5i - s6i;
+            r4[j] = s5r + s6r;
+            i4[j] = s5i + s6i;
+            r2[j] = s11r + s12r;
+            i2[j] = s11i + s12i;
+            r3[j] = s11r - s12r;
+            i3[j] = s11i - s12i;
+         }
+      }
+   }
+
+   for (i = 0; i < 960; i++)
+   {
+      fout[i].r = xr[i];
+      fout[i].i = xi[i];
+   }
+}
+#endif
+
 void rnn_fft_c(const kiss_fft_state *st,const kiss_fft_cpx *fin,kiss_fft_cpx *fout)
 {
    int i;
@@ -572,9 +801,21 @@ void rnn_fft_c(const kiss_fft_state *st,const kiss_fft_cpx *fin,kiss_fft_cpx *fo
       MULT16_32_Q15() on ARM. */
    int scale_shift = st->scale_shift-1;
 #endif
+   celt_assert2 (fin != fout, "In-place FFT not supported");
+#if !defined(FIXED_POINT) && !defined(USE_SIMD)
+   if (st->nfft == 960 && st->shift <= 0
+       && st->factors[0] == 5 && st->factors[1] == 192
+       && st->factors[2] == 3 && st->factors[3] == 64
+       && st->factors[4] == 4 && st->factors[5] == 16
+       && st->factors[6] == 4 && st->factors[7] == 4
+       && st->factors[8] == 4 && st->factors[9] == 1)
+   {
+      rnn_fft_960_soa(st, fin, fout);
+      return;
+   }
+#endif
    scale = st->scale;
 
-   celt_assert2 (fin != fout, "In-place FFT not supported");
    /* Bit-reverse the input */
    for (i=0;i<st->nfft;i++)
    {
