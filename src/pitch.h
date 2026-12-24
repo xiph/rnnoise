@@ -51,6 +51,23 @@ opus_val16 rnn_remove_doubling(opus_val16 *x, int maxperiod, int minperiod,
 static OPUS_INLINE void xcorr_kernel(const opus_val16 * x, const opus_val16 * y, opus_val32 sum[4], int len)
 {
    int j;
+#ifndef FIXED_POINT
+   opus_val32 s0 = sum[0], s1 = sum[1], s2 = sum[2], s3 = sum[3];
+   celt_assert(len>=3);
+   for (j=0;j<len;j++)
+   {
+      opus_val16 tmp = x[j];
+      const opus_val16 *yj = y + j;
+      s0 = MAC16_16(s0, tmp, yj[0]);
+      s1 = MAC16_16(s1, tmp, yj[1]);
+      s2 = MAC16_16(s2, tmp, yj[2]);
+      s3 = MAC16_16(s3, tmp, yj[3]);
+   }
+   sum[0] = s0;
+   sum[1] = s1;
+   sum[2] = s2;
+   sum[3] = s3;
+#else
    opus_val16 y_0, y_1, y_2, y_3;
    celt_assert(len>=3);
    y_3=0; /* gcc doesn't realize that y_3 can't be used uninitialized */
@@ -112,6 +129,7 @@ static OPUS_INLINE void xcorr_kernel(const opus_val16 * x, const opus_val16 * y,
       sum[2] = MAC16_16(sum[2],tmp,y_0);
       sum[3] = MAC16_16(sum[3],tmp,y_1);
    }
+#endif
 }
 
 static OPUS_INLINE void dual_inner_prod(const opus_val16 *x, const opus_val16 *y01, const opus_val16 *y02,
