@@ -92,9 +92,12 @@ static inline float32x4_t tanh4_approx(float32x4_t X)
   const float32x4_t D0 = vdupq_n_f32(952.72399902f);
   const float32x4_t D1 = vdupq_n_f32(413.36801147f);
   const float32x4_t D2 = vdupq_n_f32(11.88600922f);
+  const float32x4_t max_in = vdupq_n_f32(16.f);
+  const float32x4_t min_in = vdupq_n_f32(-16.f);
   const float32x4_t max_out = vdupq_n_f32(1.f);
   const float32x4_t min_out = vdupq_n_f32(-1.f);
   float32x4_t X2, num, den;
+  X = vmaxq_f32(min_in, vminq_f32(max_in, X));
   X2 = vmulq_f32(X, X);
   num = vmlaq_f32(N0, X2, vmlaq_f32(N1, N2, X2));
   den = vmlaq_f32(D0, X2, vmlaq_f32(D1, D2, X2));
@@ -113,9 +116,12 @@ static inline float32x4_t sigmoid4_approx(float32x4_t X)
   const float32x4_t D1 = vdupq_n_f32(103.34200287f);
   const float32x4_t D2 = vdupq_n_f32(0.74287558f);
   const float32x4_t half = vdupq_n_f32(0.5f);
+  const float32x4_t max_in = vdupq_n_f32(16.f);
+  const float32x4_t min_in = vdupq_n_f32(-16.f);
   const float32x4_t max_out = vdupq_n_f32(1.f);
   const float32x4_t min_out = vdupq_n_f32(0.f);
   float32x4_t X2, num, den;
+  X = vmaxq_f32(min_in, vminq_f32(max_in, X));
   X2 = vmulq_f32(X, X);
   num = vmlaq_f32(N0, X2, vmlaq_f32(N1, N2, X2));
   den = vmlaq_f32(D0, X2, vmlaq_f32(D1, D2, X2));

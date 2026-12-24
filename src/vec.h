@@ -343,6 +343,7 @@ static OPUS_INLINE float tanh_approx(float x)
     const float D1 = 413.36801147f;
     const float D2 = 11.88600922f;
     float X2, num, den;
+    x = MAX32(-16.f, MIN32(16.f, x));
     X2 = x*x;
     num = fmadd(fmadd(N2, X2, N1), X2, N0);
     den = fmadd(fmadd(D2, X2, D1), X2, D0);
